@@ -545,6 +545,7 @@ function renderLudo(st) {
           const canMove = piece.player === state.turn && movable.has(piece.index);
           const pawn = el("button", `pawn pawn-${piece.player}` + (canMove ? " movable" : ""));
           pawn.type = "button";
+          pawn.textContent = String(piece.index + 1);
           pawn.setAttribute("aria-label", `${current.players[piece.player - 1]}のコマ${piece.index + 1}`);
           if (canMove) pawn.addEventListener("click", () => humanMove({ type: "piece", index: piece.index }));
           else pawn.disabled = true;
@@ -571,6 +572,24 @@ function renderLudo(st) {
       ? (isCpuTurn() ? "CPUの番です" : "タップして振る")
       : `${state.dice}が出ました`));
   wrap.append(controls);
+
+  // 盤上のコマは実機で約17pxしかなく押しにくいので、
+  // 動かせるコマは大きなボタンでも選べるようにする（番号はコマ表示と対応）。
+  if (movable.size) {
+    const choices = el("div", "ludo-choices");
+    for (const index of [...movable].sort((a, b) => a - b)) {
+      const from = state.pieces[state.turn - 1][index];
+      const to = from < 0 ? 0 : from + state.dice;
+      const action = from < 0 ? "基地から出す"
+        : to >= logic.GOAL ? "ゴールする"
+        : `${state.dice}マス進む`;
+      const b = el("button", `ludo-choice pawn-${state.turn}`, `コマ${index + 1}：${action}`);
+      b.type = "button";
+      b.addEventListener("click", () => humanMove({ type: "piece", index }));
+      choices.append(b);
+    }
+    wrap.append(choices);
+  }
   return wrap;
 }
 
