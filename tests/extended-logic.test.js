@@ -1,3 +1,5 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import * as ludo from "../js/logic/ludo.js";
 import * as mancala from "../js/logic/mancala.js";
 import * as yacht from "../js/logic/yacht.js";
