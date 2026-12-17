@@ -488,6 +488,12 @@ function renderDots(st) {
         : add("rect", { x: e.x1 - HIT / 2, y: e.y1 + INSET, width: HIT, height: STEP - INSET * 2, class: "edge-hit", role: "button", tabindex: "0", "aria-label": label });
       // clickはマウス・タッチに加え、role=buttonとtabindexによるキーボード操作にも対応する。
       hit.addEventListener("click", () => humanMove(e.move));
+      hit.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          humanMove(e.move);
+        }
+      });
     }
   }
   for (let r = 0; r <= 4; r++)
