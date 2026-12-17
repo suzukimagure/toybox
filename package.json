@@ -1,0 +1,8 @@
+{
+  "name": "asobibako",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/logic.test.js"
+  },
+  "type": "module"
+}
