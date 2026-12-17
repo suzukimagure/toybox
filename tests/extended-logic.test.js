@@ -118,5 +118,5 @@ test("神経衰弱: 不一致は公開後に解決し、手番交代", () => {
   s = memory.applyMove(s, { type: "resolve" });
   assert.equal(s.phase, "first");
   assert.equal(s.turn, 2);
-  assert.equal(memory.applyMove(s, { type: "flip", index: 0 }), null);
+  assert.notEqual(memory.applyMove(s, { type: "flip", index: 0 }), null); // 外れたカードは再度めくれる
 });
