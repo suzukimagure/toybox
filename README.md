@@ -42,7 +42,12 @@ CPU戦の勝敗は端末内（localStorage）に記録され、一覧画面に�
 - `js/logic/*.js` — 各ゲームのルールとCPU（DOM非依存）
 - `manifest.webmanifest` / `sw.js` — PWA（ホーム画面追加・オフラインキャッシュ）
 - `icon-*.png` / `apple-touch-icon.png` — アプリアイコン
-- `tests/logic.test.js` — ロジックの単体テスト（`npm test`）
+- `tests/logic.test.js` — リバーシ・五目ならべ・コネクトフォー・ドット＆ボックスの単体テスト
+- `tests/extended-logic.test.js` — ルドー・マンカラ・ヨット・神経衰弱の単体テスト
+
+## テスト
+
+Node.js 18以降を用意し、リポジトリのルートで `npm test` を実行してください。各ゲームのルール処理と主要な境界条件を確認できます。
 
 ## ライセンス
 
