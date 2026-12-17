@@ -283,8 +283,8 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 0.
 .edge-1 { stroke: #2a6fd0; }
 .edge-2 { stroke: #e0524d; }
 .edge.last { stroke-width: 13; }
-.edge-hit { stroke: transparent; stroke-width: 34; stroke-linecap: round; cursor: pointer; pointer-events: stroke; }
-.dot-point { fill: #2e2a26; }
+.edge-hit { fill: #000; opacity: 0; cursor: pointer; }
+.dot-point { fill: #2e2a26; pointer-events: none; }
 
 /* ルドー */
 .ludo-board {

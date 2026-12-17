@@ -476,8 +476,14 @@ function renderDots(st) {
   if (!st.over && !isCpuTurn() && !thinking) {
     for (const e of edges) {
       if (e.owner) continue;
-      const hit = add("line", { x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2, class: "edge-hit" });
-      hit.addEventListener("click", () => humanMove(e.move));
+      // タップ判定は透明な線ではなく塗りつぶしの矩形にする
+      // （透明ストロークはブラウザによってタップを拾わないことがある）。
+      // 端は少し縮めて、交点付近で隣の辺を誤判定しないようにする。
+      const HIT = 36, INSET = 9;
+      const hit = e.move.o === "h"
+        ? add("rect", { x: e.x1 + INSET, y: e.y1 - HIT / 2, width: STEP - INSET * 2, height: HIT, class: "edge-hit" })
+        : add("rect", { x: e.x1 - HIT / 2, y: e.y1 + INSET, width: HIT, height: STEP - INSET * 2, class: "edge-hit" });
+      hit.addEventListener("pointerdown", (ev) => { ev.preventDefault(); humanMove(e.move); });
     }
   }
   for (let r = 0; r <= 4; r++)
