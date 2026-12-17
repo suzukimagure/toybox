@@ -102,7 +102,7 @@ function computeFx(prev, move, next) {
     f = { type: "dots", edge: move, boxes, dur: boxes.length ? 560 : 360 };
   } else if (id === "ludo" && move?.type === "roll") {
     f = { type: "dice", game: "ludo", values: [next.dice], indices: [0], dur: 480 };
-  } else if (id === "ludo" && move?.type === "piece") {
+  } else if (id === "ludo" && (move?.type === "piece" || move?.type === "deploy")) {
     const player = prev.turn, index = move.index;
     const from = prev.pieces[player - 1][index];
     const to = next.pieces[player - 1][index];
@@ -429,7 +429,11 @@ function statusMessage(st) {
   if (state.notice === "box") return `箱を完成！${playerName(state.turn)}がもう一度引けます`;
   const turnLabel = `${playerName(state.turn)}（${current.players[state.turn - 1]}）の番です`;
   if (state.noticeText) return `${state.noticeText}。${turnLabel}`;
-  if (current.id === "ludo" && state.phase === "roll") return `${turnLabel}。サイコロを振ってください`;
+  if (current.id === "ludo" && state.phase === "roll") {
+    return current.logic.deployablePieces(state).length && isHuman(state.turn)
+      ? `${turnLabel}。フィールドにコマがないので、振る前に1個出せます`
+      : `${turnLabel}。サイコロを振ってください`;
+  }
   if (current.id === "ludo" && state.phase === "move") return `${turnLabel}。${state.dice}が出ました。動かすコマを選んでください`;
   if (current.id === "yacht" && state.phase === "roll") return `${turnLabel}。サイコロを振ってください`;
   if (current.id === "yacht") return `${turnLabel}。あと${3 - state.rollsUsed}回振れます。キープを選ぶか、カテゴリに記録してください`;
@@ -806,6 +810,20 @@ function renderLudo(st) {
       ? (isCpuTurn() ? "CPUの番です" : "タップして振る")
       : `${state.dice}が出ました`));
   wrap.append(controls);
+
+  // フィールド上にコマが1つもないときは、振る前に基地から出せる
+  const deployable = state.phase === "roll" && !st.over && !isCpuTurn() && !thinking
+    ? logic.deployablePieces(state) : [];
+  if (deployable.length) {
+    const choices = el("div", "ludo-choices");
+    for (const index of deployable) {
+      const b = el("button", `ludo-choice pawn-${state.turn}`, `コマ${index + 1}：振る前に出す`);
+      b.type = "button";
+      b.addEventListener("click", () => humanMove({ type: "deploy", index }));
+      choices.append(b);
+    }
+    wrap.append(choices);
+  }
 
   // 盤上のコマは実機で約17pxしかなく押しにくいので、
   // 動かせるコマは大きなボタンでも選べるようにする（番号はコマ表示と対応）。

@@ -2,7 +2,8 @@
 // 2〜4人、各色コマ4個。コマの位置 progress:
 //   -1=スタート地点（基地） / 0..50=周回路（0が自分のスタートマス）
 //   51..55=ホームストレッチ / 56=ゴール（ぴったりの目が必要）
-// 手は {type:'roll'}（テスト用に value 指定可）/ {type:'piece', index}。
+// 手は {type:'roll'}（テスト用に value 指定可）/ {type:'piece', index} /
+// {type:'deploy', index}（フィールド上に自分のコマが1つもないとき、振る前に基地から出す）。
 // 同色2個で壁になるブロックルールは省略（遊び方に明記）。
 export const TRACK = 52;
 export const GOAL = 56;
@@ -94,9 +95,22 @@ export function status(state) {
   };
 }
 
+// 振る前に基地から出せるコマ（フィールド上に自分のコマが1つもないときだけ）
+export function deployablePieces(state, player = state.turn) {
+  if (state.winner || state.phase !== "roll") return [];
+  const row = state.pieces[player - 1];
+  if (row.some((p) => p >= 0 && p < GOAL)) return [];
+  return row.map((p, i) => (p < 0 ? i : -1)).filter((i) => i >= 0);
+}
+
 export function legalMoves(state) {
   if (state.winner) return [];
-  if (state.phase === "roll") return [{ type: "roll" }];
+  if (state.phase === "roll") {
+    return [
+      ...deployablePieces(state).map((index) => ({ type: "deploy", index })),
+      { type: "roll" },
+    ];
+  }
   return movablePieces(state).map((index) => ({ type: "piece", index }));
 }
 
@@ -112,6 +126,16 @@ function clone(state) {
 
 export function applyMove(state, move, rng = Math.random) {
   if (!move || state.winner) return null;
+  if (move.type === "deploy") {
+    if (!deployablePieces(state).includes(move.index)) return null;
+    const next = clone(state);
+    next.lastMove = move;
+    next.pieces[state.turn - 1][move.index] = 0; // スタートマスへ（安全マスなので捕獲なし）
+    next.notice = "deploy";
+    next.noticeText = "コマを出しました。サイコロを振ってください";
+    next.phase = "roll";
+    return next;
+  }
   if (move.type === "roll") {
     if (state.phase !== "roll") return null;
     const value = move.value ?? (1 + Math.floor(rng() * 6));
@@ -246,7 +270,11 @@ function evaluateMove(state, player, pieceIndex) {
 
 export function cpuMove(state, level = 2, rng = Math.random) {
   if (state.winner) return null;
-  if (state.phase === "roll") return { type: "roll" };
+  if (state.phase === "roll") {
+    const deployable = deployablePieces(state);
+    if (deployable.length) return { type: "deploy", index: deployable[0] };
+    return { type: "roll" };
+  }
   const movable = movablePieces(state);
   if (!movable.length) return null;
   if (level === 1 && rng() < 0.55) {

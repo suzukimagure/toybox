@@ -31,6 +31,24 @@ test("ルドー: 6で基地から出て追加ターン、6以外は出られな�
   assert.equal(s.phase, "roll");
 });
 
+test("ルドー: フィールドにコマがないときは振る前に1個出せる", () => {
+  let s = ludo.createState({ players: 2 });
+  assert.deepEqual(ludo.deployablePieces(s), [0, 1, 2, 3]);
+  s = ludo.applyMove(s, { type: "deploy", index: 2 });
+  assert.equal(s.pieces[0][2], 0);
+  assert.equal(s.turn, 1); // 出した後はそのまま振る
+  assert.equal(s.phase, "roll");
+  assert.deepEqual(ludo.deployablePieces(s), []); // フィールドにいるので2個目は出せない
+  assert.equal(ludo.applyMove(s, { type: "deploy", index: 0 }), null);
+  // ゴール済み＋基地のみでも出せる
+  const s2 = ludo.createState({ players: 2 });
+  s2.pieces[0] = [56, 56, 56, -1];
+  assert.deepEqual(ludo.deployablePieces(s2), [3]);
+  // CPUも振る前に出す
+  assert.deepEqual(ludo.cpuMove(ludo.createState({ players: 2 }), 2, seeded(1)),
+    { type: "deploy", index: 0 });
+});
+
 test("ルドー: 相手コマを踏むと振り出しへ、安全マスでは取れない", () => {
   let s = ludo.createState({ players: 2 });
   // P1のコマ0が progress10（絶対10）、P2のコマ0が絶対13（自分のスタート=安全）
