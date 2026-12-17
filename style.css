@@ -480,3 +480,12 @@ button.yacht-score.preview:disabled { opacity: 0.55; cursor: default; }
   .disc, .stone, .coin-1, .coin-2, .pawn.movable, .dice-btn.ready { animation: none; }
   .memory-inner { transition: none; }
 }
+
+
+/* ドット＆ボックスの辺をキーボードで選択したときのフォーカス表示 */
+.edge-hit:focus-visible {
+  opacity: 0.28;
+  stroke: currentColor;
+  stroke-width: 2;
+  outline: none;
+}
