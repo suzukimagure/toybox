@@ -8,13 +8,20 @@ const LEVEL_NAMES = { 1: "弱い", 2: "普通", 3: "強い" };
 
 let screen = "hub"; // hub | mode | game
 let current = null; // 選択中のゲーム定義
-let mode = null; // {type:'cpu', level, human} | {type:'2p'}
+// mode: {type:'cpu', level, human} | {type:'2p'} |
+//       {type:'multi', level, humans:[bool,...]}（ルドー用。humans[i]=プレイヤーi+1が人間か）
+let mode = null;
 let state = null;
-let history = []; // [{state, mover}] 待った用スナップショット
+let history = []; // [{state, mover, checkpoint}] 待った用スナップショット
 let cpuTimer = 0;
 let thinking = false;
 let resultRecorded = false;
 let humanFirst = true;
+// ルドーのモード選択の状態
+let ludoTotal = 4; // 参加人数
+let ludoHumans = 2; // 同端末対戦の人間人数
+let ludoFillCpu = true; // 残り枠をCPUで埋めるか
+let ludoLevel = 2;
 
 // ---------- 共通 ----------
 const el = (tag, className, text) => {
@@ -36,12 +43,32 @@ function saveRecord(gameId, result) {
   try { localStorage.setItem(RECORD_KEY, JSON.stringify(records)); } catch {}
 }
 
+function isHuman(p) {
+  if (!mode) return true;
+  if (mode.type === "cpu") return p === mode.human;
+  if (mode.type === "multi") return Boolean(mode.humans[p - 1]);
+  return true; // 2p
+}
 function playerName(p) {
   if (mode?.type === "cpu") return p === mode.human ? "あなた" : "CPU";
+  if (mode?.type === "multi") {
+    const humanCount = mode.humans.filter(Boolean).length;
+    if (isHuman(p)) return humanCount === 1 ? "あなた" : `プレイヤー${p}`;
+    return `CPU${p}`;
+  }
   return `プレイヤー${p}`;
 }
+const playerCount = () => state?.players || 2;
 const isCpuTurn = () =>
-  mode?.type === "cpu" && state && state.turn !== mode.human && !current.logic.status(state).over;
+  state && !isHuman(state.turn) && !current.logic.status(state).over;
+// 勝敗記録は「人間1人 vs CPU」のときだけ付ける
+const recordTarget = () => {
+  if (mode?.type === "cpu") return mode.human;
+  if (mode?.type === "multi" && mode.humans.filter(Boolean).length === 1) {
+    return mode.humans.indexOf(true) + 1;
+  }
+  return null;
+};
 
 // ---------- ハブ ----------
 function renderHub() {
@@ -85,6 +112,12 @@ function renderMode() {
   title.style.color = current.accent;
   wrap.append(back, title, el("p", "howto", current.howto));
 
+  if (current.modeKind === "ludo") {
+    renderLudoMode(wrap);
+    app.append(wrap);
+    return;
+  }
+
   wrap.append(el("h3", "section-label", "CPUと対戦"));
   const cpuRow = el("div", "btn-row");
   for (const level of [1, 2, 3]) {
@@ -109,10 +142,62 @@ function renderMode() {
   app.append(wrap);
 }
 
+// ルドーのモード選択（人数・人間/CPUの内訳）
+function renderLudoMode(wrap) {
+  const toggleRow = (options, value, onPick) => {
+    const row = el("div", "btn-row order-row");
+    for (const [label, v] of options) {
+      const b = el("button", "toggle-btn" + (value === v ? " active" : ""), label);
+      b.addEventListener("click", () => { onPick(v); renderMode(); });
+      row.append(b);
+    }
+    return row;
+  };
+
+  wrap.append(el("h3", "section-label", "参加人数"));
+  wrap.append(toggleRow(
+    [["2人", 2], ["3人", 3], ["4人", 4]], ludoTotal,
+    (v) => { ludoTotal = v; ludoHumans = Math.min(ludoHumans, v); }));
+
+  wrap.append(el("h3", "section-label", "CPUと対戦（あなた＋CPU）"));
+  const cpuRow = el("div", "btn-row");
+  for (const level of [1, 2, 3]) {
+    const b = el("button", "choice-btn", LEVEL_NAMES[level]);
+    b.addEventListener("click", () => {
+      const humans = Array.from({ length: ludoTotal }, (_, i) => i === 0);
+      startGame({ type: "multi", level, humans });
+    });
+    cpuRow.append(b);
+  }
+  wrap.append(cpuRow);
+
+  wrap.append(el("h3", "section-label", "同じ端末で対戦"));
+  wrap.append(toggleRow(
+    [["人間2人", 2], ["人間3人", 3], ["人間4人", 4]].filter(([, v]) => v <= ludoTotal),
+    Math.min(ludoHumans, ludoTotal),
+    (v) => { ludoHumans = v; }));
+  wrap.append(toggleRow(
+    [["残りはCPUで埋める", true], ["人間だけで遊ぶ", false]], ludoFillCpu,
+    (v) => { ludoFillCpu = v; }));
+  if (ludoFillCpu && ludoHumans < ludoTotal) {
+    wrap.append(toggleRow(
+      [["CPU 弱い", 1], ["CPU 普通", 2], ["CPU 強い", 3]], ludoLevel,
+      (v) => { ludoLevel = v; }));
+  }
+  const start = el("button", "choice-btn wide", "この人数で遊ぶ");
+  start.addEventListener("click", () => {
+    const humans = Array.from({ length: ludoTotal }, (_, i) => i < ludoHumans);
+    if (!ludoFillCpu) humans.length = ludoHumans;
+    startGame({ type: "multi", level: ludoLevel, humans });
+  });
+  wrap.append(start);
+}
+
 // ---------- 対局 ----------
 function startGame(selectedMode) {
   mode = selectedMode;
-  state = current.logic.createState();
+  const players = mode.type === "multi" ? mode.humans.length : 2;
+  state = current.logic.createState({ players });
   history = [];
   resultRecorded = false;
   screen = "game";
@@ -127,28 +212,45 @@ function cancelCpu() {
 }
 
 function maybeCpu() {
+  // 神経衰弱で外れた2枚は、少し見せてから自動で裏返す
+  if (state?.phase === "reveal" && !current.logic.status(state).over) {
+    cpuTimer = setTimeout(() => {
+      cpuTimer = 0;
+      doMove({ type: "resolve" });
+    }, 950);
+    return;
+  }
   if (!isCpuTurn()) return;
   thinking = true;
   renderGame();
-  // 描画を先に済ませてから思考する（UIを固めない）
+  // 描画を先に済ませてから思考する（UIを固めない）。サイコロ系はテンポよく回す
+  const delay = current.id === "memory" ? 620 : current.id === "ludo" ? 520 : 380;
   cpuTimer = setTimeout(() => {
     cpuTimer = 0;
     const move = current.logic.cpuMove(state, mode.level);
     thinking = false;
     if (move != null) doMove(move);
     else renderGame();
-  }, 380);
+  }, delay);
+}
+
+// 「待った」の戻り先になる手か（サイコロ系は振る前、神経衰弱はめくり始め）
+function isCheckpoint(s) {
+  if (current.id === "ludo" || current.id === "yacht") return s.phase === "roll";
+  if (current.id === "memory") return s.phase === "first";
+  return true;
 }
 
 function doMove(move) {
   const next = current.logic.applyMove(state, move);
   if (!next) return; // 置けない場所のタップは無効
-  history.push({ state, mover: state.turn });
+  history.push({ state, mover: state.turn, checkpoint: isCheckpoint(state) });
   state = next;
   const st = current.logic.status(state);
-  if (st.over && mode.type === "cpu" && !resultRecorded) {
+  const target = recordTarget();
+  if (st.over && target && !resultRecorded) {
     resultRecorded = true;
-    saveRecord(current.id, st.winner === 0 ? "draw" : st.winner === mode.human ? "win" : "loss");
+    saveRecord(current.id, st.winner === 0 ? "draw" : st.winner === target ? "win" : "loss");
   }
   renderGame();
   maybeCpu();
@@ -160,24 +262,20 @@ function humanMove(move) {
 }
 
 function canUndo() {
-  if (!history.length) return false;
-  if (mode.type === "2p") return true;
-  return history.some((h) => h.mover === mode.human);
+  return history.some((h) => h.checkpoint && isHuman(h.mover));
 }
 
 function undo() {
   if (!canUndo()) return;
   cancelCpu();
-  if (mode.type === "2p") {
-    state = history.pop().state;
-  } else {
-    // CPU戦は自分の直前の手の前まで戻す（通常2手、連続手番があればその分も）
-    let entry;
-    do { entry = history.pop(); } while (entry && entry.mover !== mode.human);
-    state = entry.state;
-  }
+  // 人間の直近のチェックポイント（自分の手番の始まり）まで戻す。
+  // CPUの手・連続手番・サイコロの途中経過はまとめて巻き戻る。
+  let entry;
+  do { entry = history.pop(); } while (entry && !(entry.checkpoint && isHuman(entry.mover)));
+  state = entry.state;
   resultRecorded = false;
   renderGame();
+  maybeCpu();
 }
 
 function statusMessage(st) {
@@ -191,7 +289,14 @@ function statusMessage(st) {
     return `${playerName(passed)}は置ける場所がないのでパス。${playerName(state.turn)}の番です`;
   }
   if (state.notice === "box") return `箱を完成！${playerName(state.turn)}がもう一度引けます`;
-  return `${playerName(state.turn)}（${current.players[state.turn - 1]}）の番です`;
+  const turnLabel = `${playerName(state.turn)}（${current.players[state.turn - 1]}）の番です`;
+  if (state.noticeText) return `${state.noticeText}。${turnLabel}`;
+  if (current.id === "ludo" && state.phase === "roll") return `${turnLabel}。サイコロを振ってください`;
+  if (current.id === "ludo" && state.phase === "move") return `${turnLabel}。${state.dice}が出ました。動かすコマを選んでください`;
+  if (current.id === "yacht" && state.phase === "roll") return `${turnLabel}。サイコロを振ってください`;
+  if (current.id === "yacht") return `${turnLabel}。あと${3 - state.rollsUsed}回振れます。キープを選ぶか、カテゴリに記録してください`;
+  if (current.id === "memory" && state.phase === "reveal") return "外れました…";
+  return turnLabel;
 }
 
 function renderGame() {
@@ -215,12 +320,14 @@ function renderGame() {
 
   const modeLabel = mode.type === "cpu"
     ? `CPU対戦（${LEVEL_NAMES[mode.level]}）`
-    : "2人対戦";
+    : mode.type === "multi"
+      ? `${playerCount()}人対戦（CPU ${LEVEL_NAMES[mode.level]}）`
+      : "2人対戦";
   wrap.append(el("p", "mode-label", modeLabel));
 
   // 手番チップ（スコアがあるゲームは数字も出す）
   const chips = el("div", "chips");
-  for (const p of [1, 2]) {
+  for (let p = 1; p <= playerCount(); p++) {
     const chip = el("div", "chip" + (!st.over && state.turn === p ? " active" : ""));
     chip.append(el("span", `dot dot-${current.id}-${p}`));
     chip.append(el("span", null, `${playerName(p)}・${current.players[p - 1]}`));
@@ -253,6 +360,10 @@ function renderBoard(st) {
     case "gomoku": return renderGomoku(st);
     case "connect4": return renderConnect4(st);
     case "dots": return renderDots(st);
+    case "ludo": return renderLudo(st);
+    case "mancala": return renderMancala(st);
+    case "yacht": return renderYacht(st);
+    case "memory": return renderMemory(st);
     default: return el("div");
   }
 }
@@ -373,6 +484,217 @@ function renderDots(st) {
     for (let c = 0; c <= 4; c++)
       add("circle", { cx: X(c), cy: Y(r), r: 7, class: "dot-point" });
   return svg;
+}
+
+const DICE_FACES = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"];
+
+// ルドー：15×15グリッド。マスの色付け＋コマ配置
+function renderLudo(st) {
+  const logic = current.logic;
+  const wrap = el("div", "ludo-wrap");
+  const board = el("div", "board ludo-board");
+  // 座標 -> そのマスにあるコマ [{player, index}]
+  const at = new Map();
+  state.pieces.forEach((row, pi) => {
+    row.forEach((progress, index) => {
+      const [r, c] = logic.pieceCoord(pi + 1, progress, index);
+      const key = r * 15 + c;
+      if (!at.has(key)) at.set(key, []);
+      at.get(key).push({ player: pi + 1, index, progress });
+    });
+  });
+  const trackSet = new Map(logic.TRACK_COORDS.map(([r, c], i) => [r * 15 + c, i]));
+  const movable = new Set(
+    state.phase === "move" && !st.over && !isCpuTurn() && !thinking
+      ? logic.movablePieces(state) : []);
+  const baseColor = (r, c) =>
+    r < 6 && c < 6 ? 1 : r < 6 && c > 8 ? 2 : r > 8 && c > 8 ? 3 : r > 8 && c < 6 ? 4 : 0;
+  const homeColor = (r, c) =>
+    r === 7 && c >= 1 && c <= 5 ? 1 :
+    c === 7 && r >= 1 && r <= 5 ? 2 :
+    r === 7 && c >= 9 && c <= 13 ? 3 :
+    c === 7 && r >= 9 && r <= 13 ? 4 : 0;
+
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const key = r * 15 + c;
+      const cell = el("div", "ludo-cell");
+      const base = baseColor(r, c);
+      const home = homeColor(r, c);
+      const center = r >= 6 && r <= 8 && c >= 6 && c <= 8;
+      if (center) cell.classList.add("ludo-center");
+      else if (base) cell.classList.add(`ludo-base-${base}`);
+      else if (home) cell.classList.add(`ludo-home-${home}`);
+      else if (trackSet.has(key)) {
+        cell.classList.add("ludo-track");
+        const abs = trackSet.get(key);
+        const startPlayer = logic.START_OFFSET.indexOf(abs);
+        if (startPlayer >= 0) cell.classList.add(`ludo-start-${startPlayer + 1}`);
+        else if (logic.SAFE.has(abs)) cell.append(el("span", "ludo-star", "★"));
+      }
+      const pieces = at.get(key) || [];
+      if (pieces.length) {
+        const holder = el("div", "ludo-pieces" + (pieces.length > 1 ? " multi" : ""));
+        for (const piece of pieces) {
+          const canMove = piece.player === state.turn && movable.has(piece.index);
+          const pawn = el("button", `pawn pawn-${piece.player}` + (canMove ? " movable" : ""));
+          pawn.type = "button";
+          pawn.setAttribute("aria-label", `${current.players[piece.player - 1]}のコマ${piece.index + 1}`);
+          if (canMove) pawn.addEventListener("click", () => humanMove({ type: "piece", index: piece.index }));
+          else pawn.disabled = true;
+          holder.append(pawn);
+        }
+        cell.append(holder);
+      }
+      board.append(cell);
+    }
+  }
+  wrap.append(board);
+
+  const controls = el("div", "dice-controls");
+  const diceBtn = el("button", "dice-btn", state.dice ? DICE_FACES[state.dice] : "🎲");
+  diceBtn.type = "button";
+  diceBtn.setAttribute("aria-label", "サイコロを振る");
+  const canRoll = state.phase === "roll" && !st.over && !isCpuTurn() && !thinking;
+  diceBtn.disabled = !canRoll;
+  if (canRoll) diceBtn.classList.add("ready");
+  diceBtn.addEventListener("click", () => humanMove({ type: "roll" }));
+  controls.append(diceBtn);
+  controls.append(el("span", "dice-label",
+    st.over ? "" : state.phase === "roll"
+      ? (isCpuTurn() ? "CPUの番です" : "タップして振る")
+      : `${state.dice}が出ました`));
+  wrap.append(controls);
+  return wrap;
+}
+
+// マンカラ：上側（プレイヤー2）の穴を逆順に並べ、両端に店
+function renderMancala(st) {
+  const wrap = el("div", "mancala-wrap");
+  const canTap = !st.over && !isCpuTurn() && !thinking;
+  const pitButton = (idx, owner) => {
+    const legal = canTap && state.turn === owner && state.pits[idx] > 0;
+    const b = cellButton(
+      `pit pit-${owner}` + (state.lastMove === idx ? " last" : "") + (legal ? " legal" : ""),
+      `${current.players[owner - 1]}の穴（石${state.pits[idx]}個）`,
+      legal ? () => humanMove(idx) : null);
+    // 石は最大でも点で表す（多いときは数字だけ）
+    const stones = el("span", "pit-stones");
+    const n = Math.min(state.pits[idx], 8);
+    for (let i = 0; i < n; i++) stones.append(el("span", "seed"));
+    b.append(stones, el("span", "pit-count", String(state.pits[idx])));
+    return b;
+  };
+  const storeBox = (owner) => {
+    const box = el("div", `store store-${owner}`);
+    box.append(el("span", "store-label", `${current.players[owner - 1]}の店`),
+      el("span", "store-count", String(state.pits[current.logic.storeOf(owner)])));
+    return box;
+  };
+  const board = el("div", "mancala-board");
+  board.append(storeBox(2));
+  const rows = el("div", "mancala-rows");
+  const topRow = el("div", "mancala-row");
+  for (let i = 12; i >= 7; i--) topRow.append(pitButton(i, 2));
+  const bottomRow = el("div", "mancala-row");
+  for (let i = 0; i <= 5; i++) bottomRow.append(pitButton(i, 1));
+  rows.append(topRow, bottomRow);
+  board.append(rows, storeBox(1));
+  wrap.append(board);
+  return wrap;
+}
+
+// ヨット：サイコロ＋スコア表（今入れると何点かのプレビュー付き）
+function renderYacht(st) {
+  const logic = current.logic;
+  const wrap = el("div", "yacht-wrap");
+  const canAct = !st.over && !isCpuTurn() && !thinking;
+
+  const diceRow = el("div", "yacht-dice");
+  state.dice.forEach((d, i) => {
+    const b = cellButton(
+      "yacht-die" + (state.kept[i] ? " kept" : ""),
+      `サイコロ${i + 1}：${d}${state.kept[i] ? "（キープ中）" : ""}`,
+      canAct && state.phase === "choose" && state.rollsUsed < 3
+        ? () => humanMove({ type: "keep", index: i }) : null);
+    b.textContent = DICE_FACES[d];
+    diceRow.append(b);
+  });
+  wrap.append(diceRow);
+  wrap.append(el("p", "yacht-hint",
+    state.phase === "roll" ? "サイコロを振ってください"
+      : state.rollsUsed < 3 ? "残したい目をタップでキープ" : "記録するカテゴリを選んでください"));
+
+  const controls = el("div", "btn-row");
+  if (state.phase === "roll") {
+    const roll = el("button", "choice-btn", "サイコロを振る");
+    roll.disabled = !canAct;
+    roll.addEventListener("click", () => humanMove({ type: "roll" }));
+    controls.append(roll);
+  } else if (state.rollsUsed < 3) {
+    const reroll = el("button", "choice-btn", `振り直す（あと${3 - state.rollsUsed}回）`);
+    reroll.disabled = !canAct;
+    reroll.addEventListener("click", () => humanMove({ type: "reroll" }));
+    controls.append(reroll);
+  }
+  wrap.append(controls);
+
+  const table = el("div", "yacht-table");
+  const head = el("div", "yacht-row yacht-head");
+  head.append(el("span", "yacht-cat", "カテゴリ"),
+    el("span", "yacht-score", playerName(1)), el("span", "yacht-score", playerName(2)));
+  table.append(head);
+  logic.CATEGORIES.forEach((cat, ci) => {
+    const row = el("div", "yacht-row");
+    row.append(el("span", "yacht-cat", cat.label));
+    for (const p of [1, 2]) {
+      const recorded = state.scores[p - 1][ci];
+      if (recorded !== null) {
+        row.append(el("span", "yacht-score recorded", String(recorded)));
+      } else if (p === state.turn && state.phase === "choose" && !st.over) {
+        const preview = logic.categoryScore(state.dice, ci);
+        const b = el("button", "yacht-score preview", `+${preview}`);
+        b.type = "button";
+        b.disabled = !canAct;
+        b.setAttribute("aria-label", `${cat.label}に${preview}点を記録`);
+        b.addEventListener("click", () => humanMove({ type: "score", category: ci }));
+        row.append(b);
+      } else {
+        row.append(el("span", "yacht-score empty", "−"));
+      }
+    }
+    table.append(row);
+  });
+  const totalRow = el("div", "yacht-row yacht-total");
+  totalRow.append(el("span", "yacht-cat", "合計"),
+    el("span", "yacht-score", String(st.scores[0])),
+    el("span", "yacht-score", String(st.scores[1])));
+  table.append(totalRow);
+  wrap.append(table);
+  return wrap;
+}
+
+// 神経衰弱：4×5カード。めくりは transform の軽いアニメーション
+function renderMemory(st) {
+  const logic = current.logic;
+  const board = el("div", "board memory-board");
+  const canTap = !st.over && !isCpuTurn() && !thinking && state.phase !== "reveal";
+  state.deck.forEach((card, i) => {
+    const owner = state.matched[i];
+    const faceUp = owner !== 0 || state.faceUp.includes(i);
+    const b = cellButton(
+      "memory-card" + (faceUp ? " face-up" : "") + (owner ? ` matched matched-${owner}` : ""),
+      faceUp ? `${logic.RANKS[card.pair]}${card.suit}` : `カード${i + 1}`,
+      canTap && !faceUp ? () => humanMove({ type: "flip", index: i }) : null);
+    const inner = el("span", "memory-inner");
+    inner.append(el("span", "memory-back", "？"));
+    const face = el("span", "memory-face" + (card.red ? " red" : ""),
+      `${logic.RANKS[card.pair]}${card.suit}`);
+    inner.append(face);
+    b.append(inner);
+    board.append(b);
+  });
+  return board;
 }
 
 // ---------- PWA ----------

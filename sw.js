@@ -1,7 +1,7 @@
 // あそび箱 Service Worker
 // 方針：端末に負荷をかけない。静的ファイルはキャッシュから即返し、
 // ネットワークは「ページ本体の更新確認」と「裏での静かな更新」だけに使う。
-const CACHE = "asobibako-v1";
+const CACHE = "asobibako-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -13,6 +13,10 @@ const ASSETS = [
   "./js/logic/gomoku.js",
   "./js/logic/connect4.js",
   "./js/logic/dots.js",
+  "./js/logic/ludo.js",
+  "./js/logic/mancala.js",
+  "./js/logic/yacht.js",
+  "./js/logic/memory.js",
   "./icon-192.png",
   "./icon-512.png",
   "./icon-maskable-512.png",
