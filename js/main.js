@@ -706,10 +706,20 @@ function renderDots(st) {
       // （透明ストロークはブラウザによってタップを拾わないことがある）。
       // 端は少し縮めて、交点付近で隣の辺を誤判定しないようにする。
       const HIT = 36, INSET = 9;
+      const label = e.move.o === "h"
+        ? `横の線、上から${e.move.r + 1}行目・左から${e.move.c + 1}列目`
+        : `縦の線、上から${e.move.r + 1}行目・左から${e.move.c + 1}列目`;
       const hit = e.move.o === "h"
-        ? add("rect", { x: e.x1 + INSET, y: e.y1 - HIT / 2, width: STEP - INSET * 2, height: HIT, class: "edge-hit" })
-        : add("rect", { x: e.x1 - HIT / 2, y: e.y1 + INSET, width: HIT, height: STEP - INSET * 2, class: "edge-hit" });
-      hit.addEventListener("pointerdown", (ev) => { ev.preventDefault(); humanMove(e.move); });
+        ? add("rect", { x: e.x1 + INSET, y: e.y1 - HIT / 2, width: STEP - INSET * 2, height: HIT, class: "edge-hit", role: "button", tabindex: "0", "aria-label": label })
+        : add("rect", { x: e.x1 - HIT / 2, y: e.y1 + INSET, width: HIT, height: STEP - INSET * 2, class: "edge-hit", role: "button", tabindex: "0", "aria-label": label });
+      // clickはマウス・タッチに加え、role=buttonとtabindexによるキーボード操作にも対応する。
+      hit.addEventListener("click", () => humanMove(e.move));
+      hit.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          humanMove(e.move);
+        }
+      });
     }
   }
   for (let r = 0; r <= 4; r++)

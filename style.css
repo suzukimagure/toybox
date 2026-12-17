@@ -537,3 +537,12 @@ button.yacht-score.preview:disabled { opacity: 0.55; cursor: default; }
     transition: none !important;
   }
 }
+
+
+/* ドット＆ボックスの辺をキーボードで選択したときのフォーカス表示 */
+.edge-hit:focus-visible {
+  opacity: 0.28;
+  stroke: currentColor;
+  stroke-width: 2;
+  outline: none;
+}
