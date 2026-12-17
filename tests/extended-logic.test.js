@@ -61,9 +61,9 @@ test("マンカラ: 最後の石が自分の店なら連続手番", () => {
 
 test("マンカラ: 終局時に残りの石を回収する", () => {
   const s = mancala.createState();
-  s.pits = [1, 0, 0, 0, 0, 0, 20, 0, 0, 0, 0, 0, 3, 24];
+  s.pits = [0, 0, 0, 0, 0, 1, 20, 0, 0, 0, 0, 0, 3, 24];
   s.turn = 1;
-  const next = mancala.applyMove(s, 0);
+  const next = mancala.applyMove(s, 5);
   assert.equal(next.over, true);
   assert.equal(next.pits.slice(0, 6).every((v) => v === 0), true);
   assert.equal(next.pits.slice(7, 13).every((v) => v === 0), true);
