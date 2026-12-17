@@ -58,6 +58,159 @@ function playerName(p) {
   }
   return `プレイヤー${p}`;
 }
+// ---------- アニメーション（演出） ----------
+// 全描画方式のため、直前の手で「何が起きたか」を fx に記録し、描画時に
+// クラス付与＋タイマーで演出する。状態遷移は即時で演出は見た目だけ。
+// 再描画されても経過時間ぶん animation-delay をマイナスにして続きから
+// 見せるので巻き戻らない。タイマーは描画のたびに張り直し、離脱で止まる。
+const reducedMotion = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+let fx = null; // {type, start, dur, over?, ...ゲームごとの差分}
+let fxTimers = [];
+let lastScreen = null; // 画面遷移アニメーション用
+const fxElapsed = () => (fx ? performance.now() - fx.start : Infinity);
+const fxOn = (type) => Boolean(fx) && fx.type === type && fxElapsed() < fx.dur;
+function clearFxTimers() { fxTimers.forEach(clearTimeout); fxTimers = []; }
+function fxTimer(ms, fn) { if (ms >= 0) fxTimers.push(setTimeout(fn, ms)); }
+// 要素のアニメーション開始を「演出開始から baseMs 後」に合わせる
+function fxDelay(node, baseMs = 0) {
+  node.style.animationDelay = `${Math.round(baseMs - fxElapsed())}ms`;
+  return node;
+}
+const screenInClass = () => (lastScreen !== screen ? " screen-in" : "");
+
+// 前回状態と今回状態の差分から演出内容を決める（待った・最初からは通らない）
+function computeFx(prev, move, next) {
+  if (reducedMotion()) return null;
+  const id = current.id;
+  let f = null;
+  if (id === "reversi" && typeof move === "number") {
+    const flips = [];
+    next.board.forEach((v, i) => { if (prev.board[i] && prev.board[i] !== v) flips.push(i); });
+    const dist = (i) => Math.max(Math.abs((i % 8) - (move % 8)),
+      Math.abs(Math.floor(i / 8) - Math.floor(move / 8)));
+    flips.sort((a, b) => dist(a) - dist(b)); // 置いた石から波状に裏返す
+    f = { type: "reversi", placed: move, flips, dur: 320 + flips.length * 55 };
+  } else if (id === "gomoku" && typeof move === "number") {
+    const line = current.logic.status(next).line || [];
+    f = { type: "gomoku", placed: move, line, dur: line.length ? 560 + line.length * 100 : 320 };
+  } else if (id === "connect4" && typeof move === "number") {
+    const placed = next.lastMove, row = Math.floor(placed / 7);
+    const line = current.logic.status(next).line || [];
+    f = { type: "connect4", placed, row, line,
+      dur: Math.max(260 + row * 75, line.length ? 820 : 0) };
+  } else if (id === "dots" && move && move.o) {
+    const boxes = [];
+    next.boxes.forEach((v, i) => { if (v && !prev.boxes[i]) boxes.push(i); });
+    f = { type: "dots", edge: move, boxes, dur: boxes.length ? 560 : 360 };
+  } else if (id === "ludo" && move?.type === "roll") {
+    f = { type: "dice", game: "ludo", values: [next.dice], indices: [0], dur: 480 };
+  } else if (id === "ludo" && move?.type === "piece") {
+    const player = prev.turn, index = move.index;
+    const from = prev.pieces[player - 1][index];
+    const to = next.pieces[player - 1][index];
+    const path = from < 0 ? [0]
+      : Array.from({ length: to - from }, (_, k) => from + 1 + k);
+    const captured = [];
+    prev.pieces.forEach((row, p) => row.forEach((prog, i) => {
+      if (p + 1 !== player && prog >= 0 && next.pieces[p][i] === -1) {
+        captured.push({ player: p + 1, index: i, progress: prog });
+      }
+    }));
+    f = { type: "ludo-move", player, index, path, captured,
+      stepMs: 150, dur: path.length * 150 + 220 };
+  } else if (id === "mancala" && typeof move === "number") {
+    // 石を配る順序と途中経過を再現する（捕獲・終了処理は最後にまとめて反映）
+    const oppStore = current.logic.storeOf(prev.turn === 1 ? 2 : 1);
+    const pits = prev.pits.slice();
+    let stones = pits[move];
+    pits[move] = 0;
+    const seq = [move], snaps = [pits.slice()];
+    let idx = move;
+    while (stones > 0) {
+      idx = (idx + 1) % 14;
+      if (idx === oppStore) continue; // 相手の店は飛ばす
+      pits[idx]++;
+      stones--;
+      seq.push(idx);
+      snaps.push(pits.slice());
+    }
+    snaps[snaps.length - 1] = next.pits.slice();
+    const stepMs = Math.min(120, Math.max(55, 950 / seq.length));
+    f = { type: "mancala", seq, snaps, stepMs, dur: seq.length * stepMs + 140 };
+  } else if (id === "yacht" && (move?.type === "roll" || move?.type === "reroll")) {
+    const indices = next.dice.map((_, i) => i).filter((i) => !next.kept[i]);
+    f = { type: "dice", game: "yacht", values: next.dice.slice(), indices, dur: 520 };
+  } else if (id === "yacht" && move?.type === "score") {
+    f = { type: "yacht-score", player: prev.turn, category: move.category, dur: 440 };
+  } else if (id === "memory" && move?.type === "flip") {
+    const pair = [];
+    next.matched.forEach((v, i) => { if (v && !prev.matched[i]) pair.push(i); });
+    f = pair.length
+      ? { type: "memory-pair", pair, index: move.index, dur: 560 }
+      : { type: "memory-flip", index: move.index, dur: 340 };
+  } else if (id === "memory" && move?.type === "resolve") {
+    f = { type: "memory-back", indices: prev.faceUp.slice(), dur: 340 };
+  }
+  if (f && current.logic.status(next).over) {
+    f.over = true; // 結果ポップ＋紙吹雪ぶん長く取る
+    f.dur = Math.max(f.dur, 1500);
+  }
+  if (f) f.start = performance.now();
+  return f;
+}
+
+// 描画後にタイマー系演出を張る（再描画時は経過時間から残り分だけ）
+function armFx() {
+  if (!fx || screen !== "game") return;
+  const my = fx, elapsed = fxElapsed();
+  if (elapsed >= my.dur) { fx = null; return; }
+  // 終了時に最終状態で描き直す（捕獲コマの帰還・ハイライト消去・目の確定）
+  fxTimer(my.dur - elapsed + 30, () => {
+    if (fx === my) { fx = null; renderGame(); }
+  });
+  if (my.type === "dice") {
+    const tick = () => {
+      if (fx !== my) return;
+      const done = fxElapsed() >= my.dur - 60;
+      app.querySelectorAll("[data-fx-die]").forEach((node) => {
+        const i = Number(node.dataset.fxDie);
+        node.textContent = DICE_FACES[done ? my.values[i] : 1 + Math.floor(Math.random() * 6)];
+      });
+      if (!done) fxTimer(70, tick);
+    };
+    fxTimer(60, tick);
+  } else if (my.type === "ludo-move") {
+    for (let k = 1; k < my.path.length; k++) {
+      const at = k * my.stepMs - elapsed;
+      if (at > 0) fxTimer(at, () => { if (fx === my) renderGame(); });
+    }
+  } else if (my.type === "mancala") {
+    for (let k = 1; k < my.seq.length; k++) {
+      const at = k * my.stepMs - elapsed;
+      if (at > 0) fxTimer(at, () => { if (fx === my) paintMancalaFx(k); });
+    }
+  }
+}
+
+// マンカラ：再描画せず、数字とハイライトだけを段階更新する
+function paintMancalaFx(step) {
+  if (!fxOn("mancala")) return;
+  const snap = fx.snaps[Math.min(step, fx.snaps.length - 1)];
+  app.querySelectorAll("[data-pit]").forEach((node) => {
+    const idx = Number(node.dataset.pit);
+    node.classList.toggle("fx-sow", fx.seq[step] === idx);
+    const count = node.querySelector(".pit-count, .store-count");
+    if (count) count.textContent = String(snap[idx]);
+    const stones = node.querySelector(".pit-stones");
+    if (stones) {
+      stones.innerHTML = "";
+      const n = Math.min(snap[idx], 8);
+      for (let i = 0; i < n; i++) stones.append(el("span", "seed"));
+    }
+  });
+}
+
 const playerCount = () => state?.players || 2;
 const isCpuTurn = () =>
   state && !isHuman(state.turn) && !current.logic.status(state).over;
@@ -74,10 +227,13 @@ const recordTarget = () => {
 function renderHub() {
   screen = "hub";
   cancelCpu();
+  clearFxTimers();
+  fx = null;
   app.innerHTML = "";
+  const wrap = el("div", "hub" + screenInClass());
   const header = el("header", "hub-header");
   header.append(el("h1", null, "あそび箱"), el("p", "subtitle", "軽くて、オフラインでも遊べるボードゲーム集"));
-  app.append(header);
+  wrap.append(header);
 
   const records = loadRecords();
   const list = el("div", "game-list");
@@ -98,14 +254,18 @@ function renderHub() {
     card.addEventListener("click", () => { current = game; renderMode(); });
     list.append(card);
   }
-  app.append(list);
+  wrap.append(list);
+  app.append(wrap);
+  lastScreen = screen;
 }
 
 // ---------- モード選択 ----------
 function renderMode() {
   screen = "mode";
+  clearFxTimers();
+  fx = null;
   app.innerHTML = "";
-  const wrap = el("div", "panel");
+  const wrap = el("div", "panel" + screenInClass());
   const back = el("button", "ghost-btn", "← ゲーム一覧");
   back.addEventListener("click", renderHub);
   const title = el("h2", "screen-title", current.title);
@@ -115,6 +275,7 @@ function renderMode() {
   if (current.modeKind === "ludo") {
     renderLudoMode(wrap);
     app.append(wrap);
+    lastScreen = screen;
     return;
   }
 
@@ -140,6 +301,7 @@ function renderMode() {
   two.addEventListener("click", () => startGame({ type: "2p" }));
   wrap.append(two);
   app.append(wrap);
+  lastScreen = screen;
 }
 
 // ルドーのモード選択（人数・人間/CPUの内訳）
@@ -200,6 +362,7 @@ function startGame(selectedMode) {
   state = current.logic.createState({ players });
   history = [];
   resultRecorded = false;
+  fx = null; // 最初から・再戦で前回の演出を持ち越さない
   screen = "game";
   renderGame();
   maybeCpu();
@@ -223,8 +386,10 @@ function maybeCpu() {
   if (!isCpuTurn()) return;
   thinking = true;
   renderGame();
-  // 描画を先に済ませてから思考する（UIを固めない）。サイコロ系はテンポよく回す
-  const delay = current.id === "memory" ? 620 : current.id === "ludo" ? 520 : 380;
+  // 描画を先に済ませてから思考する（UIを固めない）。サイコロ系はテンポよく回す。
+  // 演出（コマ移動・石配り等）が終わる前に次の手が始まらないよう少し待つ。
+  const base = current.id === "memory" ? 620 : current.id === "ludo" ? 520 : 380;
+  const delay = fx ? Math.max(base, fx.dur - fxElapsed() + 90) : base;
   cpuTimer = setTimeout(() => {
     cpuTimer = 0;
     const move = current.logic.cpuMove(state, mode.level);
@@ -245,6 +410,7 @@ function doMove(move) {
   const next = current.logic.applyMove(state, move);
   if (!next) return; // 置けない場所のタップは無効
   history.push({ state, mover: state.turn, checkpoint: isCheckpoint(state) });
+  fx = computeFx(state, move, next);
   state = next;
   const st = current.logic.status(state);
   const target = recordTarget();
@@ -273,6 +439,7 @@ function undo() {
   let entry;
   do { entry = history.pop(); } while (entry && !(entry.checkpoint && isHuman(entry.mover)));
   state = entry.state;
+  fx = null; // 待ったで演出を再生しない
   resultRecorded = false;
   renderGame();
   maybeCpu();
@@ -301,9 +468,11 @@ function statusMessage(st) {
 
 function renderGame() {
   if (screen !== "game") return;
+  clearFxTimers(); // 描画のたびに張り直す（armFx参照）
+  if (fx && fxElapsed() >= fx.dur) fx = null;
   const st = current.logic.status(state);
   app.innerHTML = "";
-  const wrap = el("div", "panel game-panel");
+  const wrap = el("div", "panel game-panel" + screenInClass());
 
   const top = el("div", "game-top");
   const back = el("button", "ghost-btn", "← 一覧");
@@ -335,9 +504,29 @@ function renderGame() {
     chips.append(chip);
   }
   wrap.append(chips);
-  wrap.append(el("p", "status" + (st.over ? " result" : ""), statusMessage(st)));
+  const statusEl = el("p", "status" + (st.over ? " result" : ""), statusMessage(st));
+  if (st.over && fx?.over) {
+    statusEl.classList.add("fx-result");
+    fxDelay(statusEl, 120);
+  }
+  wrap.append(statusEl);
 
   wrap.append(renderBoard(st));
+
+  // 勝利時の紙吹雪（22枚・transformのみ・演出終了とともに消える）
+  if (st.over && st.winner !== 0 && fx?.over) {
+    const confetti = el("div", "confetti");
+    confetti.setAttribute("aria-hidden", "true");
+    const colors = ["#e0524d", "#3fae5a", "#f2c230", "#2a6fd0", "#b03a6b"];
+    for (let i = 0; i < 22; i++) {
+      const piece = el("span");
+      piece.style.left = `${(i * 37 + 11) % 100}%`;
+      piece.style.background = colors[i % 5];
+      piece.style.setProperty("--dx", `${Math.round(Math.sin(i * 2.4) * 70)}px`);
+      confetti.append(fxDelay(piece, (i % 7) * 45));
+    }
+    wrap.append(confetti);
+  }
 
   if (st.over) {
     const actions = el("div", "btn-row result-actions");
@@ -351,6 +540,8 @@ function renderGame() {
     wrap.append(actions);
   }
   app.append(wrap);
+  lastScreen = screen;
+  armFx();
 }
 
 // ---------- 盤面描画（ゲームごと） ----------
@@ -385,8 +576,15 @@ function renderReversi(st) {
     const cell = cellButton("cell" + (state.lastMove === i ? " last" : ""),
       `${Math.floor(i / 8) + 1}行${(i % 8) + 1}列`,
       isLegal ? () => humanMove(i) : null);
-    if (v) cell.append(el("span", `disc disc-${v}`));
-    else if (legal.has(i)) cell.append(el("span", "hint"));
+    if (v) {
+      const disc = el("span", `disc disc-${v}`);
+      if (fxOn("reversi")) {
+        if (i === fx.placed) { disc.classList.add("fx-place"); fxDelay(disc); }
+        const k = fx.flips.indexOf(i);
+        if (k >= 0) { disc.classList.add("fx-flip"); fxDelay(disc, 110 + k * 55); }
+      }
+      cell.append(disc);
+    } else if (legal.has(i)) cell.append(el("span", "hint"));
     board.append(cell);
   });
   return board;
@@ -400,7 +598,15 @@ function renderGomoku(st) {
       "cell" + (state.lastMove === i ? " last" : "") + (line.has(i) ? " win" : ""),
       `${Math.floor(i / 13) + 1}行${(i % 13) + 1}列`,
       !v && !st.over ? () => humanMove(i) : null);
-    if (v) cell.append(el("span", `stone stone-${v}`));
+    if (v) {
+      const stone = el("span", `stone stone-${v}`);
+      if (fxOn("gomoku")) {
+        const k = fx.line.indexOf(i);
+        if (k >= 0) { stone.classList.add("fx-win"); fxDelay(stone, 150 + k * 100); }
+        else if (i === fx.placed) { stone.classList.add("fx-place"); fxDelay(stone); }
+      }
+      cell.append(stone);
+    }
     board.append(cell);
   });
   return board;
@@ -424,7 +630,19 @@ function renderConnect4(st) {
       "cell" + (state.lastMove === i ? " last" : "") + (line.has(i) ? " win" : ""),
       `${c + 1}列`,
       !st.over && state.board[c] === 0 ? () => humanMove(c) : null);
-    cell.append(el("span", `coin coin-${v}`));
+    const coin = el("span", `coin coin-${v}`);
+    if (fxOn("connect4") && v) {
+      if (i === fx.placed) {
+        coin.classList.add("fx-drop");
+        coin.style.setProperty("--fall", `${-(fx.row + 1) * 112}%`);
+        coin.style.animationDuration = `${240 + fx.row * 75}ms`;
+        fxDelay(coin);
+      } else {
+        const k = fx.line.indexOf(i);
+        if (k >= 0) { coin.classList.add("fx-win"); fxDelay(coin, 380 + k * 90); }
+      }
+    }
+    cell.append(coin);
     board.append(cell);
   });
   wrap.append(arrows, board);
@@ -448,10 +666,14 @@ function renderDots(st) {
   state.boxes.forEach((owner, i) => {
     if (!owner) return;
     const r = Math.floor(i / 4), c = i % 4;
-    add("rect", {
+    const rect = add("rect", {
       x: X(c) + 4, y: Y(r) + 4, width: STEP - 8, height: STEP - 8, rx: 8,
       class: `box-fill box-${owner}`,
     });
+    if (fxOn("dots") && fx.boxes.includes(i)) {
+      rect.classList.add("fx-box");
+      fxDelay(rect, 210);
+    }
   });
   // 辺（ガイド→引かれた辺→タップ判定の順に重ねる）
   const edges = [];
@@ -468,10 +690,14 @@ function renderDots(st) {
     if (!e.owner) continue;
     const isLast = state.lastMove && state.lastMove.o === e.move.o &&
       state.lastMove.r === e.move.r && state.lastMove.c === e.move.c;
-    add("line", {
+    const line = add("line", {
       x1: e.x1, y1: e.y1, x2: e.x2, y2: e.y2,
       class: `edge edge-${e.owner}` + (isLast ? " last" : ""),
     });
+    if (isLast && fxOn("dots")) {
+      line.classList.add("fx-draw");
+      fxDelay(line);
+    }
   }
   if (!st.over && !isCpuTurn() && !thinking) {
     for (const e of edges) {
@@ -499,9 +725,18 @@ function renderLudo(st) {
   const logic = current.logic;
   const wrap = el("div", "ludo-wrap");
   const board = el("div", "board ludo-board");
+  // 演出中はコマの表示位置だけを段階的に進める（状態自体は最終形）
+  const fxMove = fxOn("ludo-move") ? fx : null;
+  const fxStep = fxMove
+    ? Math.min(fxMove.path.length - 1, Math.floor(fxElapsed() / fxMove.stepMs)) : -1;
+  const dispPieces = state.pieces.map((row) => row.slice());
+  if (fxMove) {
+    dispPieces[fxMove.player - 1][fxMove.index] = fxMove.path[fxStep];
+    for (const c of fxMove.captured) dispPieces[c.player - 1][c.index] = c.progress;
+  }
   // 座標 -> そのマスにあるコマ [{player, index}]
   const at = new Map();
-  state.pieces.forEach((row, pi) => {
+  dispPieces.forEach((row, pi) => {
     row.forEach((progress, index) => {
       const [r, c] = logic.pieceCoord(pi + 1, progress, index);
       const key = r * 15 + c;
@@ -546,6 +781,15 @@ function renderLudo(st) {
           const pawn = el("button", `pawn pawn-${piece.player}` + (canMove ? " movable" : ""));
           pawn.type = "button";
           pawn.textContent = String(piece.index + 1);
+          if (fxMove && piece.player === fxMove.player && piece.index === fxMove.index) {
+            pawn.classList.add("fx-hop");
+            fxDelay(pawn, fxStep * fxMove.stepMs);
+          } else if (fxMove && fxMove.captured.some(
+              (c) => c.player === piece.player && c.index === piece.index)) {
+            // 踏まれたコマは到着後に縮んで消え、演出終了時に基地へ戻る
+            pawn.classList.add("fx-captured");
+            fxDelay(pawn, fxMove.path.length * fxMove.stepMs);
+          }
           pawn.setAttribute("aria-label", `${current.players[piece.player - 1]}のコマ${piece.index + 1}`);
           if (canMove) pawn.addEventListener("click", () => humanMove({ type: "piece", index: piece.index }));
           else pawn.disabled = true;
@@ -559,9 +803,17 @@ function renderLudo(st) {
   wrap.append(board);
 
   const controls = el("div", "dice-controls");
-  const diceBtn = el("button", "dice-btn", state.dice ? DICE_FACES[state.dice] : "🎲");
+  const shuffling = fxOn("dice") && fx.game === "ludo";
+  const diceBtn = el("button", "dice-btn",
+    shuffling ? DICE_FACES[1 + Math.floor(Math.random() * 6)]
+      : state.dice ? DICE_FACES[state.dice] : "🎲");
   diceBtn.type = "button";
   diceBtn.setAttribute("aria-label", "サイコロを振る");
+  if (shuffling) {
+    diceBtn.classList.add("fx-shake");
+    diceBtn.dataset.fxDie = "0";
+    fxDelay(diceBtn);
+  }
   const canRoll = state.phase === "roll" && !st.over && !isCpuTurn() && !thinking;
   diceBtn.disabled = !canRoll;
   if (canRoll) diceBtn.classList.add("ready");
@@ -597,23 +849,33 @@ function renderLudo(st) {
 function renderMancala(st) {
   const wrap = el("div", "mancala-wrap");
   const canTap = !st.over && !isCpuTurn() && !thinking;
+  // 石配りの演出中は途中経過の個数を表示する（状態自体は最終形）
+  const fxSow = fxOn("mancala") ? fx : null;
+  const fxStep = fxSow
+    ? Math.min(fxSow.seq.length - 1, Math.floor(fxElapsed() / fxSow.stepMs)) : -1;
+  const dispPits = fxSow ? fxSow.snaps[fxStep] : state.pits;
   const pitButton = (idx, owner) => {
     const legal = canTap && state.turn === owner && state.pits[idx] > 0;
     const b = cellButton(
-      `pit pit-${owner}` + (state.lastMove === idx ? " last" : "") + (legal ? " legal" : ""),
-      `${current.players[owner - 1]}の穴（石${state.pits[idx]}個）`,
+      `pit pit-${owner}` + (state.lastMove === idx ? " last" : "") + (legal ? " legal" : "")
+        + (fxSow && fxSow.seq[fxStep] === idx ? " fx-sow" : ""),
+      `${current.players[owner - 1]}の穴（石${dispPits[idx]}個）`,
       legal ? () => humanMove(idx) : null);
+    b.dataset.pit = String(idx);
     // 石は最大でも点で表す（多いときは数字だけ）
     const stones = el("span", "pit-stones");
-    const n = Math.min(state.pits[idx], 8);
+    const n = Math.min(dispPits[idx], 8);
     for (let i = 0; i < n; i++) stones.append(el("span", "seed"));
-    b.append(stones, el("span", "pit-count", String(state.pits[idx])));
+    b.append(stones, el("span", "pit-count", String(dispPits[idx])));
     return b;
   };
   const storeBox = (owner) => {
-    const box = el("div", `store store-${owner}`);
+    const idx = current.logic.storeOf(owner);
+    const box = el("div", `store store-${owner}`
+      + (fxSow && fxSow.seq[fxStep] === idx ? " fx-sow" : ""));
+    box.dataset.pit = String(idx);
     box.append(el("span", "store-label", `${current.players[owner - 1]}の店`),
-      el("span", "store-count", String(state.pits[current.logic.storeOf(owner)])));
+      el("span", "store-count", String(dispPits[idx])));
     return box;
   };
   const board = el("div", "mancala-board");
@@ -636,13 +898,22 @@ function renderYacht(st) {
   const canAct = !st.over && !isCpuTurn() && !thinking;
 
   const diceRow = el("div", "yacht-dice");
+  const shuffling = fxOn("dice") && fx.game === "yacht" ? fx : null;
   state.dice.forEach((d, i) => {
     const b = cellButton(
       "yacht-die" + (state.kept[i] ? " kept" : ""),
       `サイコロ${i + 1}：${d}${state.kept[i] ? "（キープ中）" : ""}`,
       canAct && state.phase === "choose" && state.rollsUsed < 3
         ? () => humanMove({ type: "keep", index: i }) : null);
-    b.textContent = DICE_FACES[d];
+    if (shuffling && shuffling.indices.includes(i)) {
+      // キープした目は固定し、それ以外だけ目がシャッフルされて止まる
+      b.classList.add("fx-shake");
+      b.dataset.fxDie = String(i);
+      fxDelay(b, i * 35);
+      b.textContent = DICE_FACES[1 + Math.floor(Math.random() * 6)];
+    } else {
+      b.textContent = DICE_FACES[d];
+    }
     diceRow.append(b);
   });
   wrap.append(diceRow);
@@ -675,7 +946,12 @@ function renderYacht(st) {
     for (const p of [1, 2]) {
       const recorded = state.scores[p - 1][ci];
       if (recorded !== null) {
-        row.append(el("span", "yacht-score recorded", String(recorded)));
+        const cell = el("span", "yacht-score recorded", String(recorded));
+        if (fxOn("yacht-score") && fx.player === p && fx.category === ci) {
+          cell.classList.add("fx-score-pop");
+          fxDelay(cell);
+        }
+        row.append(cell);
       } else if (p === state.turn && state.phase === "choose" && !st.over) {
         const preview = logic.categoryScore(state.dice, ci);
         const b = el("button", "yacht-score preview", `+${preview}`);
@@ -712,6 +988,18 @@ function renderMemory(st) {
       faceUp ? `${logic.RANKS[card.pair]}${card.suit}` : `カード${i + 1}`,
       canTap && !faceUp ? () => humanMove({ type: "flip", index: i }) : null);
     const inner = el("span", "memory-inner");
+    // 全描画では transition が走らないため、めくりは keyframes で見せる
+    if (fxOn("memory-pair") && fx.pair.includes(i)) {
+      b.classList.add("fx-pair");
+      fxDelay(b, 170);
+      if (i === fx.index) { inner.classList.add("fx-flip-in"); fxDelay(inner); }
+    } else if (fxOn("memory-flip") && fx.index === i) {
+      inner.classList.add("fx-flip-in");
+      fxDelay(inner);
+    } else if (fxOn("memory-back") && fx.indices.includes(i)) {
+      inner.classList.add("fx-flip-out");
+      fxDelay(inner);
+    }
     inner.append(el("span", "memory-back", "？"));
     const face = el("span", "memory-face" + (card.red ? " red" : ""),
       `${logic.RANKS[card.pair]}${card.suit}`);

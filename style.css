@@ -208,7 +208,61 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 0.
   font: inherit;
 }
 .cell:disabled { cursor: default; }
-@keyframes pop { from { transform: scale(0.4); } to { transform: scale(1); } }
+
+/* ---- アニメーション（transform / opacity 中心・短時間・常駐なし） ---- */
+.screen-in { animation: screen-in 0.28s ease-out; }
+@keyframes screen-in { from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; } }
+.fx-place { animation: fx-place 0.3s ease-out both; }
+@keyframes fx-place { 0% { transform: scale(0.3); }
+  60% { transform: scale(1.18); }
+  100% { transform: scale(1); } }
+.fx-flip { animation: fx-flip 0.34s ease-in-out both; }
+@keyframes fx-flip { 0% { transform: scaleX(1); }
+  50% { transform: scaleX(0.08); }
+  100% { transform: scaleX(1); } }
+.fx-win { animation: fx-win 0.5s ease-in-out both; }
+@keyframes fx-win { 0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.28); } }
+.coin.fx-drop { animation: fx-drop 0.4s cubic-bezier(0.3, 0.7, 0.5, 1) both; }
+@keyframes fx-drop { from { transform: translateY(var(--fall, -300%)); }
+  72% { transform: translateY(4%); }
+  100% { transform: translateY(0); } }
+.edge.fx-draw { stroke-dasharray: 78; animation: fx-draw 0.32s ease-out both; }
+@keyframes fx-draw { from { stroke-dashoffset: 78; } to { stroke-dashoffset: 0; } }
+.box-fill.fx-box { transform-box: fill-box; transform-origin: center; animation: fx-box 0.45s ease-out both; }
+@keyframes fx-box { from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 0.32; transform: scale(1); } }
+.pawn.fx-hop { animation: fx-hop 0.15s ease-out both; }
+@keyframes fx-hop { 0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-38%) scale(1.18); }
+  100% { transform: translateY(0) scale(1); } }
+.pawn.fx-captured { animation: fx-captured 0.2s ease-in both; }
+@keyframes fx-captured { from { transform: scale(1); opacity: 1; }
+  to { transform: scale(0.2); opacity: 0; } }
+.dice-btn.fx-shake, .yacht-die.fx-shake { opacity: 1; animation: fx-shake 0.12s ease-in-out infinite alternate; }
+@keyframes fx-shake { from { transform: rotate(-7deg) translateY(-2px); }
+  to { transform: rotate(7deg) translateY(2px); } }
+.pit.fx-sow, .store.fx-sow { outline: 3px solid #ffd93d; outline-offset: -3px; }
+.pit.fx-sow .seed { animation: fx-place 0.25s ease-out both; }
+.memory-card.fx-pair { animation: fx-pair 0.45s ease-out both; }
+@keyframes fx-pair { 0%, 100% { transform: scale(1); }
+  40% { transform: scale(1.1); } }
+.memory-inner.fx-flip-in { animation: fx-flip-in 0.32s ease both; }
+@keyframes fx-flip-in { from { transform: rotateY(0); } to { transform: rotateY(180deg); } }
+.memory-inner.fx-flip-out { animation: fx-flip-out 0.32s ease both; }
+@keyframes fx-flip-out { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
+.yacht-score.fx-score-pop { animation: fx-place 0.4s ease-out both; }
+.status.result.fx-result { animation: fx-result 0.45s ease-out both; }
+@keyframes fx-result { 0% { transform: scale(0.7); opacity: 0; }
+  60% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); } }
+.game-panel { position: relative; }
+.confetti { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.confetti span { position: absolute; top: -12px; width: 8px; height: 13px; border-radius: 2px; opacity: 0; animation: confetti-fall 1.35s ease-in both; }
+@keyframes confetti-fall { 0% { transform: translate(0, -10px) rotate(0); opacity: 1; }
+  85% { opacity: 1; }
+  100% { transform: translate(var(--dx, 0), 72vh) rotate(560deg); opacity: 0; } }
 
 /* リバーシ */
 .reversi-board {
@@ -222,7 +276,7 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 0.
 }
 .reversi-board .cell { background: #1e7a4c; border-radius: 4px; aspect-ratio: 1; }
 .reversi-board .cell.last { outline: 3px solid #ffd93d; outline-offset: -3px; }
-.disc { width: 84%; height: 84%; border-radius: 50%; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); animation: pop 0.18s ease-out; }
+.disc { width: 84%; height: 84%; border-radius: 50%; box-shadow: inset 0 -3px 0 rgba(0,0,0,0.25); }
 .disc-1 { background: #26221f; }
 .disc-2 { background: #fffdf7; }
 .hint { width: 26%; height: 26%; border-radius: 50%; background: rgba(255,255,255,0.45); }
@@ -240,7 +294,7 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 0.
 .gomoku-board .cell { background: #e6c584; aspect-ratio: 1; }
 .gomoku-board .cell.last { outline: 2.5px solid #e0524d; outline-offset: -2.5px; }
 .gomoku-board .cell.win { background: #ffd93d; }
-.stone { width: 88%; height: 88%; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,0.35); animation: pop 0.15s ease-out; }
+.stone { width: 88%; height: 88%; border-radius: 50%; box-shadow: 0 1px 2px rgba(0,0,0,0.35); }
 .stone-1 { background: #26221f; }
 .stone-2 { background: #fffdf7; border: 1px solid #cfc4ab; }
 
@@ -264,8 +318,8 @@ footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 0.
 .connect4-board .cell.win { background: #ffd93d; }
 .coin { width: 92%; height: 92%; border-radius: 50%; }
 .coin-0 { background: #fff4e0; }
-.coin-1 { background: #e0524d; animation: pop 0.18s ease-out; }
-.coin-2 { background: #f2c230; animation: pop 0.18s ease-out; }
+.coin-1 { background: #e0524d; }
+.coin-2 { background: #f2c230; }
 
 /* ドット＆ボックス */
 .dots-board {
@@ -476,7 +530,10 @@ button.yacht-score.preview:disabled { opacity: 0.55; cursor: default; }
 .memory-card.matched-2 .memory-face { border-color: #b03a6b; background: #fbe3ee; }
 .memory-card:not(.face-up):not(:disabled) { cursor: pointer; }
 
+/* 視差効果オフの端末では演出をほぼ無効化する（JS側でも fx を作らない） */
 @media (prefers-reduced-motion: reduce) {
-  .disc, .stone, .coin-1, .coin-2, .pawn.movable, .dice-btn.ready { animation: none; }
-  .memory-inner { transition: none; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
