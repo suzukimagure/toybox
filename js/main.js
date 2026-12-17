@@ -18,10 +18,7 @@ let thinking = false;
 let resultRecorded = false;
 let humanFirst = true;
 // ルドーのモード選択の状態
-let ludoTotal = 4; // 参加人数
-let ludoHumans = 2; // 同端末対戦の人間人数
-let ludoFillCpu = true; // 残り枠をCPUで埋めるか
-let ludoLevel = 2;
+let ludoTotal = 4; // 参加人数（あなた＋CPU）
 
 // ---------- 共通 ----------
 const el = (tag, className, text) => {
@@ -295,16 +292,11 @@ function renderMode() {
     orderRow.append(b);
   }
   wrap.append(orderRow);
-
-  wrap.append(el("h3", "section-label", "同じ端末で2人対戦"));
-  const two = el("button", "choice-btn wide", "2人で遊ぶ");
-  two.addEventListener("click", () => startGame({ type: "2p" }));
-  wrap.append(two);
   app.append(wrap);
   lastScreen = screen;
 }
 
-// ルドーのモード選択（人数・人間/CPUの内訳）
+// ルドーのモード選択（参加人数とCPUの強さ）
 function renderLudoMode(wrap) {
   const toggleRow = (options, value, onPick) => {
     const row = el("div", "btn-row order-row");
@@ -319,7 +311,7 @@ function renderLudoMode(wrap) {
   wrap.append(el("h3", "section-label", "参加人数"));
   wrap.append(toggleRow(
     [["2人", 2], ["3人", 3], ["4人", 4]], ludoTotal,
-    (v) => { ludoTotal = v; ludoHumans = Math.min(ludoHumans, v); }));
+    (v) => { ludoTotal = v; }));
 
   wrap.append(el("h3", "section-label", "CPUと対戦（あなた＋CPU）"));
   const cpuRow = el("div", "btn-row");
@@ -332,27 +324,6 @@ function renderLudoMode(wrap) {
     cpuRow.append(b);
   }
   wrap.append(cpuRow);
-
-  wrap.append(el("h3", "section-label", "同じ端末で対戦"));
-  wrap.append(toggleRow(
-    [["人間2人", 2], ["人間3人", 3], ["人間4人", 4]].filter(([, v]) => v <= ludoTotal),
-    Math.min(ludoHumans, ludoTotal),
-    (v) => { ludoHumans = v; }));
-  wrap.append(toggleRow(
-    [["残りはCPUで埋める", true], ["人間だけで遊ぶ", false]], ludoFillCpu,
-    (v) => { ludoFillCpu = v; }));
-  if (ludoFillCpu && ludoHumans < ludoTotal) {
-    wrap.append(toggleRow(
-      [["CPU 弱い", 1], ["CPU 普通", 2], ["CPU 強い", 3]], ludoLevel,
-      (v) => { ludoLevel = v; }));
-  }
-  const start = el("button", "choice-btn wide", "この人数で遊ぶ");
-  start.addEventListener("click", () => {
-    const humans = Array.from({ length: ludoTotal }, (_, i) => i < ludoHumans);
-    if (!ludoFillCpu) humans.length = ludoHumans;
-    startGame({ type: "multi", level: ludoLevel, humans });
-  });
-  wrap.append(start);
 }
 
 // ---------- 対局 ----------

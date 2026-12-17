@@ -1,7 +1,7 @@
 // あそび箱 Service Worker
 // 方針：端末に負荷をかけない。静的ファイルはキャッシュから即返し、
 // ネットワークは「ページ本体の更新確認」と「裏での静かな更新」だけに使う。
-const CACHE = "asobibako-v6";
+const CACHE = "asobibako-v7";
 const ASSETS = [
   "./",
   "./index.html",
